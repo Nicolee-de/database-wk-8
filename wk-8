@@ -1,0 +1,275 @@
+-- Nicole's submission: Complete relational schema for "Zinzi Cleaning Concepts"
+-- File: zinzi_db_schema.sql
+-- Purpose: CREATE DATABASE + CREATE TABLE statements with constraints and relationships
+-- Use: Load this file into MySQL Workbench or mysql CLI to create the schema.
+
+-- 0. Create the database and switch to it
+CREATE DATABASE IF NOT EXISTS zinzi_db
+  DEFAULT CHARACTER SET = utf8mb4
+  DEFAULT COLLATE = utf8mb4_unicode_ci;
+USE zinzi_db;
+
+-- ---------------------------------------------------------
+-- 1. Customers (clients)
+-- ---------------------------------------------------------
+CREATE TABLE customers (
+  customer_id INT AUTO_INCREMENT PRIMARY KEY,
+  first_name VARCHAR(80) NOT NULL,
+  last_name VARCHAR(80) NOT NULL,
+  email VARCHAR(150) NOT NULL UNIQUE,
+  phone VARCHAR(30),
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+-- ---------------------------------------------------------
+-- 2. Addresses (one customer can have multiple addresses)
+-- ---------------------------------------------------------
+CREATE TABLE addresses (
+  address_id INT AUTO_INCREMENT PRIMARY KEY,
+  customer_id INT NOT NULL,
+  address_line1 VARCHAR(200) NOT NULL,
+  address_line2 VARCHAR(200),
+  city VARCHAR(100) NOT NULL,
+  region VARCHAR(100),
+  postal_code VARCHAR(20),
+  country VARCHAR(100) NOT NULL DEFAULT 'Ghana',
+  is_primary BOOLEAN NOT NULL DEFAULT FALSE,
+  FOREIGN KEY (customer_id) REFERENCES customers(customer_id)
+    ON DELETE CASCADE
+    ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- ---------------------------------------------------------
+-- 3. Service types (catalog of services: Residential, Office, Deep Clean, etc.)
+-- ---------------------------------------------------------
+CREATE TABLE service_types (
+  service_type_id INT AUTO_INCREMENT PRIMARY KEY,
+  code VARCHAR(50) NOT NULL UNIQUE,
+  title VARCHAR(150) NOT NULL,
+  description TEXT,
+  base_price DECIMAL(10,2) NOT NULL DEFAULT 0.00 -- base price per booking or per hour depending on business rule
+) ENGINE=InnoDB;
+
+-- ---------------------------------------------------------
+-- 4. Employees (cleaning staff)
+-- ---------------------------------------------------------
+CREATE TABLE employees (
+  employee_id INT AUTO_INCREMENT PRIMARY KEY,
+  first_name VARCHAR(80) NOT NULL,
+  last_name VARCHAR(80) NOT NULL,
+  phone VARCHAR(30),
+  email VARCHAR(150) UNIQUE,
+  hire_date DATE,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE
+) ENGINE=InnoDB;
+
+-- ---------------------------------------------------------
+-- 5. Bookings (an order/reservation for a cleaning)
+--    - each booking is for one service_type, at one address and by one customer
+-- ---------------------------------------------------------
+CREATE TABLE bookings (
+  booking_id INT AUTO_INCREMENT PRIMARY KEY,
+  customer_id INT NOT NULL,
+  address_id INT NOT NULL,
+  service_type_id INT NOT NULL,
+  scheduled_datetime DATETIME NOT NULL,
+  duration_hours DECIMAL(4,2) DEFAULT 1.00,
+  status ENUM('Scheduled','In Progress','Completed','Cancelled') NOT NULL DEFAULT 'Scheduled',
+  notes TEXT,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (customer_id) REFERENCES customers(customer_id)
+    ON DELETE RESTRICT
+    ON UPDATE CASCADE,
+  FOREIGN KEY (address_id) REFERENCES addresses(address_id)
+    ON DELETE RESTRICT
+    ON UPDATE CASCADE,
+  FOREIGN KEY (service_type_id) REFERENCES service_types(service_type_id)
+    ON DELETE RESTRICT
+    ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- ---------------------------------------------------------
+-- 6. Booking_Employees (many-to-many: which employees are assigned to a booking)
+-- ---------------------------------------------------------
+CREATE TABLE booking_employees (
+  booking_id INT NOT NULL,
+  employee_id INT NOT NULL,
+  assigned_role VARCHAR(80) DEFAULT 'Cleaner',
+  PRIMARY KEY (booking_id, employee_id),
+  FOREIGN KEY (booking_id) REFERENCES bookings(booking_id)
+    ON DELETE CASCADE
+    ON UPDATE CASCADE,
+  FOREIGN KEY (employee_id) REFERENCES employees(employee_id)
+    ON DELETE RESTRICT
+    ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- ---------------------------------------------------------
+-- 7. Suppliers
+-- ---------------------------------------------------------
+CREATE TABLE suppliers (
+  supplier_id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(150) NOT NULL,
+  contact_name VARCHAR(120),
+  phone VARCHAR(30),
+  email VARCHAR(150),
+  address VARCHAR(250)
+) ENGINE=InnoDB;
+
+-- ---------------------------------------------------------
+-- 8. Products (cleaning supplies / equipment)
+-- ---------------------------------------------------------
+CREATE TABLE products (
+  product_id INT AUTO_INCREMENT PRIMARY KEY,
+  sku VARCHAR(80) UNIQUE,
+  name VARCHAR(150) NOT NULL,
+  description TEXT,
+  unit_price DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  unit VARCHAR(30) DEFAULT 'unit'
+) ENGINE=InnoDB;
+
+-- Many-to-many between products and suppliers
+CREATE TABLE product_suppliers (
+  product_id INT NOT NULL,
+  supplier_id INT NOT NULL,
+  supplier_sku VARCHAR(100),
+  PRIMARY KEY (product_id, supplier_id),
+  FOREIGN KEY (product_id) REFERENCES products(product_id)
+    ON DELETE CASCADE
+    ON UPDATE CASCADE,
+  FOREIGN KEY (supplier_id) REFERENCES suppliers(supplier_id)
+    ON DELETE RESTRICT
+    ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- ---------------------------------------------------------
+-- 9. Inventory (current stock for each product)
+-- ---------------------------------------------------------
+CREATE TABLE inventory (
+  inventory_id INT AUTO_INCREMENT PRIMARY KEY,
+  product_id INT NOT NULL UNIQUE,
+  quantity INT NOT NULL DEFAULT 0,
+  location VARCHAR(100) DEFAULT 'Main Warehouse',
+  last_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  FOREIGN KEY (product_id) REFERENCES products(product_id)
+    ON DELETE CASCADE
+    ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- ---------------------------------------------------------
+-- 10. Invoices (billing for a booking)
+--     One booking can have one invoice (1:1) - enforce uniqueness on booking_id
+-- ---------------------------------------------------------
+CREATE TABLE invoices (
+  invoice_id INT AUTO_INCREMENT PRIMARY KEY,
+  booking_id INT NOT NULL UNIQUE,
+  invoice_number VARCHAR(100) NOT NULL UNIQUE,
+  issued_date DATE NOT NULL DEFAULT (CURRENT_DATE),
+  due_date DATE,
+  total_amount DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  status ENUM('Unpaid','Paid','Partially Paid','Overdue','Cancelled') NOT NULL DEFAULT 'Unpaid',
+  FOREIGN KEY (booking_id) REFERENCES bookings(booking_id)
+    ON DELETE CASCADE
+    ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- ---------------------------------------------------------
+-- 11. Payments (a single invoice may receive multiple payments)
+-- ---------------------------------------------------------
+CREATE TABLE payments (
+  payment_id INT AUTO_INCREMENT PRIMARY KEY,
+  invoice_id INT NOT NULL,
+  payment_date DATE NOT NULL DEFAULT (CURRENT_DATE),
+  amount DECIMAL(12,2) NOT NULL,
+  method ENUM('Cash','Card','Mobile Money','Bank Transfer','Check') NOT NULL DEFAULT 'Cash',
+  reference VARCHAR(200),
+  FOREIGN KEY (invoice_id) REFERENCES invoices(invoice_id)
+    ON DELETE CASCADE
+    ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- ---------------------------------------------------------
+-- 12. Booking_Products (records of products used per booking, many-to-many)
+--     e.g., amount of cleaning liquid used during a booking
+-- ---------------------------------------------------------
+CREATE TABLE booking_products (
+  booking_id INT NOT NULL,
+  product_id INT NOT NULL,
+  quantity_used DECIMAL(8,2) NOT NULL DEFAULT 0,
+  PRIMARY KEY (booking_id, product_id),
+  FOREIGN KEY (booking_id) REFERENCES bookings(booking_id)
+    ON DELETE CASCADE
+    ON UPDATE CASCADE,
+  FOREIGN KEY (product_id) REFERENCES products(product_id)
+    ON DELETE RESTRICT
+    ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- ---------------------------------------------------------
+-- 13. Roles & Users (basic access control for admin system)
+-- ---------------------------------------------------------
+CREATE TABLE roles (
+  role_id INT AUTO_INCREMENT PRIMARY KEY,
+  role_name VARCHAR(80) NOT NULL UNIQUE,
+  description VARCHAR(255)
+) ENGINE=InnoDB;
+
+CREATE TABLE users (
+  user_id INT AUTO_INCREMENT PRIMARY KEY,
+  username VARCHAR(80) NOT NULL UNIQUE,
+  password_hash VARCHAR(255) NOT NULL,
+  email VARCHAR(150) UNIQUE,
+  role_id INT,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (role_id) REFERENCES roles(role_id)
+    ON DELETE SET NULL
+    ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- ---------------------------------------------------------
+-- 14. Example constraints to maintain data integrity
+-- ---------------------------------------------------------
+-- Ensure at least one address is primary per customer would normally be handled at application level,
+-- but we can add an index to make checks easier:
+CREATE INDEX idx_addresses_customer_primary ON addresses(customer_id, is_primary);
+
+-- Indexes to improve lookup performance (examples)
+CREATE INDEX idx_bookings_customer ON bookings(customer_id);
+CREATE INDEX idx_bookings_schedule ON bookings(scheduled_datetime);
+CREATE INDEX idx_invoices_booking ON invoices(booking_id);
+CREATE INDEX idx_payments_invoice ON payments(invoice_id);
+
+-- ---------------------------------------------------------
+-- (Optional) Insert a few sample rows to validate relationships (comment out if not needed)
+-- ---------------------------------------------------------
+/*
+INSERT INTO service_types (code, title, description, base_price) VALUES
+('RES','Residential Cleaning','Standard home cleaning',150.00),
+('OFF','Office Cleaning','Daily or weekly office cleaning',250.00),
+('DEEP','Deep Cleaning','Intensive deep cleaning service',400.00);
+
+INSERT INTO customers (first_name,last_name,email,phone) VALUES
+('Nicole','Essuman','nicole@example.com','0240000000'),
+('Kwame','Mensah','kwame@example.com','0241111111');
+
+INSERT INTO addresses (customer_id,address_line1,city,country,is_primary) VALUES
+(1,'12 Independence Ave','Accra','Ghana',TRUE),
+(2,'45 Church St','Kumasi','Ghana',TRUE);
+
+INSERT INTO employees (first_name,last_name,phone,email,hire_date) VALUES
+('Akua','Amoah','0242222222','akua@zinzi.com','2024-01-15'),
+('Kojo','Mensah','0243333333','kojo@zinzi.com','2023-11-01');
+
+INSERT INTO products (sku,name,unit_price,unit) VALUES
+('CLN-001','Eco All-Purpose Cleaner',25.00,'litre'),
+('CLN-002','Microfiber Cloth Pack',10.00,'pack');
+
+INSERT INTO inventory (product_id,quantity,location) VALUES
+(1,100,'Main Warehouse'),
+(2,200,'Main Warehouse');
+*/
+
+-- ---------------------------------------------------------
+-- End of schema
+-- ---------------------------------------------------------
